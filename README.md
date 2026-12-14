@@ -49,6 +49,12 @@ rename a tab** (there is a `workspace.rename` RPC but no surface equivalent), an
 label, once created, lingers in the repo\'s label picker even after it\'s pulled
 off a PR.
 
+Outside a repository GitHub reports as private (a public repository, or one whose
+visibility cannot be read), the workspace and tab labels are published as
+`unknown` regardless of the denylist; the agent, machine, launcher and terminal
+labels are unaffected. Set `"public_session_labels": true` to publish the titles
+on public repositories too.
+
 Set a **denylist** in the config — case-insensitive substrings:
 
 ```json
