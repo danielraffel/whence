@@ -848,6 +848,36 @@ def main() -> int:
     else:
         print("ok    public repo gets labels but no footer; an old footer is removed; private keeps it")
 
+    # Workspace and tab titles are free text, so they never become labels on a
+    # public repository or one whose visibility cannot be read. The control is
+    # the private repository, which must still publish both titles.
+    def title_labels(private, cfg_extra=None):
+        github = StatefulGitHub()
+        cfg = dict(stamp_cfg, **(cfg_extra or {}))
+        prov = {field: "" for field in w.FIELDS}
+        prov.update({"agent": "codex", "host": "m5", "stamped": "now",
+                     "workspace": "secret-workspace", "tab": "port the AcmeSynth reverb"})
+        with mock.patch.dict(w.os.environ, {"WHENCE_GH": app}, clear=True), \
+             mock.patch.object(w, "GH", app), mock.patch.object(w, "sh", side_effect=github), \
+             mock.patch.object(w, "repo_is_private", return_value=private):
+            names = w.apply_stamp("24", prov, cfg, True, True,
+                                  repo="danielraffel/whence", source="test")
+        return " ".join(names), " ".join(github.issue_labels)
+
+    leaky = ("secret-workspace", "AcmeSynth")
+    pub, pub_api = title_labels(False)
+    unk, unk_api = title_labels(None)
+    priv, _ = title_labels(True)
+    opt, _ = title_labels(False, {"public_session_labels": True})
+    if (any(x in pub + pub_api + unk + unk_api for x in leaky) or "unknown" not in pub
+            or not all(x in priv for x in leaky)
+            or not all(x in opt for x in leaky)):
+        failed += 1
+        print(f"FAIL  session titles on public labels: public={pub!r} unreadable={unk!r} "
+              f"private={priv!r} opt-in={opt!r}")
+    else:
+        print("ok    workspace and tab titles are labels only on a private repo (or by opt-in)")
+
     # A public PR body may carry ghapp's protected session stamp. With no
     # Whence footer requested and no old Whence block present, stamping labels
     # must not rewrite that author body just to normalize its final newline.

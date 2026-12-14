@@ -41,6 +41,8 @@ CMUX_ID_FIELDS = ("cmux_workspace_id", "cmux_workspace_ref", "cmux_pane_id",
 # Every PR gets all five numbered labels; a value whence cannot learn is this.
 UNKNOWN_LABEL = "unknown"
 LABEL_FIELDS = ["agent", "host", "workspace", "tab", "route"]
+# Free-text titles from cmux; never published as labels outside a private repo.
+SESSION_TITLE_FIELDS = ("workspace", "tab")
 DEFAULT_COLORS = {"agent": "1f6feb", "host": "1a7f37", "workspace": "bf8700",
                   "tab": "8250df", "route": "d4a72c", "client": "6f42c1"}
 NUMBERED_LABEL_RE = re.compile(r"^([1-6])·")
@@ -159,6 +161,10 @@ DEFAULT_CONFIG = {
     # ids. A public repository never gets it unless this is true; its labels
     # still go up, and the full provenance stays in the local branch ledger.
     "public_footer": False,
+    # Workspace and tab titles are free text cmux derives from the agent's
+    # prompt, so a label made from one can publish anything. Outside a
+    # repository confirmed private they go up as "unknown" unless this is true.
+    "public_session_labels": False,
 }
 
 
@@ -485,6 +491,7 @@ def load_config(cli_hide: str) -> dict:
         field("denylist", lambda v: cfg.__setitem__(
             "denylist", [str(x).lower() for x in v if str(x).strip()]))
         field("redact_placeholder", lambda v: cfg.__setitem__("redact_placeholder", str(v)))
+        field("public_session_labels", lambda v: cfg.__setitem__("public_session_labels", bool(v)))
         field("audit_log", lambda v: cfg.__setitem__("audit_log", bool(v)))
         field("public_footer", lambda v: cfg.__setitem__("public_footer", bool(v)))
         field("order_labels", lambda v: cfg.__setitem__("order_labels", bool(v)))
@@ -2340,7 +2347,11 @@ def apply_stamp(pr: str, p: dict, cfg: dict, post_labels: bool, post_footer: boo
     if post_footer and not cfg.get("public_footer") \
             and repo_is_private(client, target_repo) is not True:
         post_footer = False
-    labels = labels_for(p, cfg) if post_labels else []
+    label_p = p
+    if post_labels and not cfg.get("public_session_labels") \
+            and repo_is_private(client, target_repo) is not True:
+        label_p = {**p, **{f: "" for f in SESSION_TITLE_FIELDS}}
+    labels = labels_for(label_p, cfg) if post_labels else []
     names = [n for n, _ in labels]
     body = github_call(
         client, "pr", "view", pr, *R, "--json", "body", "-q", ".body").stdout
