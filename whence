@@ -438,14 +438,21 @@ def remove_issue_label(client: str, repo: str, pr: str, label: str) -> None:
 
 
 def update_issue_body(client: str, repo: str, pr: str, body: str) -> None:
+    endpoint = _api_endpoint(repo, f"issues/{pr}")
+    # The guarded App accepts a resolved endpoint and inline fields, but
+    # refuses JSON file input for PATCH. A raw field preserves body text
+    # without interpreting an at-sign as a file reference.
+    if pathlib.Path(client).name == "ghapp":
+        github_call(client, "api", "--method", "PATCH", endpoint,
+                    "--raw-field", f"body={body}", repo=repo)
+        return
     fd, tmpname = tempfile.mkstemp(prefix="whence-body-", suffix=".json")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump({"body": body}, handle, ensure_ascii=False)
         github_call(
             client, "api", "--method", "PATCH",
-            _api_endpoint(repo, f"issues/{pr}"), "--input", tmpname,
-            repo=repo)
+            endpoint, "--input", tmpname, repo=repo)
     finally:
         try: os.unlink(tmpname)
         except OSError: pass
