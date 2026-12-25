@@ -37,10 +37,10 @@ leaves the footer off a public repository, or one whose visibility it cannot
 read. The same goes for the `2·` host, `3·` workspace and `4·` tab labels: they
 name your machines and, because cmux titles a tab from its prompt, what the
 agent was asked to do. A stamp removes any of these that an earlier one left on
-the PR. The `1·`, `5·` and `6·` labels still go up, and the full provenance
-stays in the local branch ledger (`~/.config/whence/branch-ledger.json`). To
-publish everything on public repositories too, set `"public_footer": true` in
-the config.
+the PR, if labels are numbered (`order_labels`) or the PR still has its footer.
+The `1·`, `5·` and `6·` labels still go up, and the full provenance stays in the
+local branch ledger (`~/.config/whence/branch-ledger.json`). To publish
+everything on public repositories too, set `"public_footer": true` in the config.
 
 ### Keeping names you can\'t publish off a public PR
 
