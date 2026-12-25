@@ -41,6 +41,9 @@ CMUX_ID_FIELDS = ("cmux_workspace_id", "cmux_workspace_ref", "cmux_pane_id",
 # Every PR gets all five numbered labels; a value whence cannot learn is this.
 UNKNOWN_LABEL = "unknown"
 LABEL_FIELDS = ["agent", "host", "workspace", "tab", "route"]
+# These name our machines and what an agent was asked to do (cmux titles a tab
+# from its prompt), so only a repository known to be private gets them.
+PRIVATE_LABEL_FIELDS = ("host", "workspace", "tab")
 DEFAULT_COLORS = {"agent": "1f6feb", "host": "1a7f37", "workspace": "bf8700",
                   "tab": "8250df", "route": "d4a72c", "client": "6f42c1"}
 NUMBERED_LABEL_RE = re.compile(r"^([1-6])·")
@@ -156,8 +159,9 @@ DEFAULT_CONFIG = {
     # table already shows this order and stays clean; only the chips get the prefix.
     "order_labels": False,
     # The footer carries a session id, the working directory, host and terminal
-    # ids. A public repository never gets it unless this is true; its labels
-    # still go up, and the full provenance stays in the local branch ledger.
+    # ids. A public repository never gets it, nor the host, workspace and tab
+    # labels, unless this is true. Its other labels still go up, and the full
+    # provenance stays in the local branch ledger.
     "public_footer": False,
 }
 
@@ -1259,7 +1263,7 @@ def _clip(s: str, n: int) -> str:
     return head.rstrip() + "…"
 
 
-def labels_for(p: dict, cfg: dict) -> list[tuple[str, str]]:
+def labels_for(p: dict, cfg: dict, private: bool = True) -> list[tuple[str, str]]:
     # GitHub's PR-LIST view sorts label chips ALPHABETICALLY by name (verified in a
     # browser — it ignores add-order AND creation-id there). So the only way to force
     # agent -> host -> workspace -> tab in the queue is a numeric sort-prefix on the
@@ -1267,9 +1271,9 @@ def labels_for(p: dict, cfg: dict) -> list[tuple[str, str]]:
     out = []
     order = cfg.get("order_labels")
     for i, f in enumerate(LABEL_FIELDS):
-        # Every PR carries all five, in one format: a value whence could not
-        # learn is "unknown" rather than a missing label.
-        if f not in cfg["hide"]:
+        # A private repository's PR carries all five, in one format: a value
+        # whence could not learn is "unknown" rather than a missing label.
+        if f not in cfg["hide"] and (private or f not in PRIVATE_LABEL_FIELDS):
             name = _clip(p.get(f) or UNKNOWN_LABEL, cfg.get("label_maxlen", 24))
             if order:
                 name = f"{i + 1}\u00b7{name}"          # 1·  2·  3·  4·  5·
@@ -2282,6 +2286,11 @@ def repo_is_private(client: str, repo: str) -> bool | None:
     return {"true": True, "false": False}.get(out)
 
 
+def publishes_private_fields(client: str, repo: str, cfg: dict) -> bool:
+    """Whether a PR in `repo` may carry the footer and the PRIVATE_LABEL_FIELDS."""
+    return bool(cfg.get("public_footer")) or repo_is_private(client, repo) is True
+
+
 def stamped_body(body: str, footer_text: str) -> str:
     """`body` with whence's marked block set to `footer_text`.
 
@@ -2334,13 +2343,13 @@ def apply_stamp(pr: str, p: dict, cfg: dict, post_labels: bool, post_footer: boo
     client = github_client_for_repo(
         GH, target_repo, explicit=bool(os.environ.get("WHENCE_GH")))
     R = ["--repo", target_repo]
-    # The footer publishes local paths, the host and session ids. On a public
-    # repository (or one whose visibility cannot be read) it is left off, and
-    # any footer an earlier stamp wrote is removed below.
-    if post_footer and not cfg.get("public_footer") \
-            and repo_is_private(client, target_repo) is not True:
-        post_footer = False
-    labels = labels_for(p, cfg) if post_labels else []
+    # The footer publishes local paths, the host and session ids, and three of
+    # the labels name the host, workspace and tab. On a public repository (or
+    # one whose visibility cannot be read) they are left off, and what an
+    # earlier stamp wrote is removed below.
+    private = publishes_private_fields(client, target_repo, cfg)
+    post_footer = post_footer and private
+    labels = labels_for(p, cfg, private) if post_labels else []
     names = [n for n, _ in labels]
     body = github_call(
         client, "pr", "view", pr, *R, "--json", "body", "-q", ".body").stdout
@@ -3648,9 +3657,10 @@ def preexec_capture(cwd: str, cfg: dict, post_labels: bool, post_footer: bool) -
     return key
 
 
-def label_problems(labels: list) -> list[str]:
+def label_problems(labels: list, private: bool = True) -> list[str]:
     """What is wrong with a PR's numbered labels: a class with no label, or one
-    with more than one. Empty means all five are present once each."""
+    with more than one. Empty means all five are present once each. A public
+    repository's PR must not have the classes in PRIVATE_LABEL_FIELDS."""
     by_class: dict[str, list[str]] = {}
     for item in labels or []:
         name = item.get("name", "") if isinstance(item, dict) else str(item or "")
@@ -3658,19 +3668,24 @@ def label_problems(labels: list) -> list[str]:
         if m:
             by_class.setdefault(m.group(1), []).append(name)
     problems = []
-    for cls in "12345":
+    for cls, field in zip("12345", LABEL_FIELDS):
         values = by_class.get(cls, [])
-        if not values:
+        if not private and field in PRIVATE_LABEL_FIELDS:
+            if values:
+                problems.append(f"{cls}· on a public repository ({', '.join(sorted(values))})")
+        elif not values:
             problems.append(f"missing {cls}·")
         elif len(values) > 1:
             problems.append(f"{cls}· {len(values)} times ({', '.join(sorted(values))})")
     return problems
 
 
-def check_labels(repo: str, limit: int) -> int:
+def check_labels(repo: str, limit: int, cfg: dict) -> int:
     """List open PRs in ``repo`` whose numbered labels are missing or repeated;
-    exit 1 if any. Every PR whence stamps carries all five exactly once."""
+    exit 1 if any. A PR whence stamps carries each one exactly once, without the
+    host, workspace and tab on a public repository."""
     client = github_client_for_repo(GH, repo, explicit=bool(os.environ.get("WHENCE_GH")))
+    private = publishes_private_fields(client, repo, cfg)
     res = github_call(client, "pr", "list", "--repo", repo, "--state", "open",
                       "--limit", str(max(1, limit)), "--json",
                       "number,headRefName,author,labels", repo=repo)
@@ -3680,7 +3695,7 @@ def check_labels(repo: str, limit: int) -> int:
         prs = []
     bad = 0
     for pr in prs:
-        problems = label_problems(pr.get("labels") or [])
+        problems = label_problems(pr.get("labels") or [], private)
         if problems:
             bad += 1
             author = (pr.get("author") or {}).get("login", "")
@@ -3691,7 +3706,7 @@ def check_labels(repo: str, limit: int) -> int:
     return 1 if bad else 0
 
 
-def unstamped(repo: str, limit: int) -> int:
+def unstamped(repo: str, limit: int, cfg: dict) -> int:
     """List recent PRs in ``repo`` that carry no whence stamp; exit 1 if any.
 
     A missed stamp is otherwise silent — the PR just has no label. Each row says
@@ -3706,10 +3721,11 @@ def unstamped(repo: str, limit: int) -> int:
     try: prs = json.loads(res.stdout or "[]")
     except Exception: prs = []
     ledger = _load_ledger()
-    # A public repository's PRs carry labels and no footer, so a full label set
-    # is a stamp too.
+    # A public repository's PRs carry labels and no footer, so a label set that
+    # is right for the repository is a stamp too.
+    private = publishes_private_fields(client, repo, cfg)
     missing = [pr for pr in prs if not is_stamped(pr.get("body") or "")
-               and label_problems(pr.get("labels") or [])]
+               and label_problems(pr.get("labels") or [], private)]
     for pr in missing:
         rec = ledger.get(f"{repo}#{pr.get('headRefName', '')}")
         where = ("ledger: pending sweep" if rec and not rec.get("done")
@@ -4397,11 +4413,11 @@ def main() -> int:
     if args.check_labels:
         cfg = load_config(args.hide)
         GH = os.environ.get("WHENCE_GH") or cfg.get("gh") or "gh"
-        return check_labels(args.check_labels, args.limit)
+        return check_labels(args.check_labels, args.limit, cfg)
     if args.unstamped:
         cfg = load_config(args.hide)
         GH = os.environ.get("WHENCE_GH") or cfg.get("gh") or "gh"
-        return unstamped(args.unstamped, args.limit)
+        return unstamped(args.unstamped, args.limit, cfg)
     if args.reorder_labels:
         cfg = load_config(args.hide)
         GH = os.environ.get("WHENCE_GH") or cfg.get("gh") or "gh"

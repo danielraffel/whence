@@ -817,14 +817,18 @@ def main() -> int:
         print("ok    a tab outside the selected workspace still gets its title and ref")
 
     # A public repository never gets the footer: it carries the working
-    # directory, host, session and terminal ids. An earlier stamp's footer is
-    # removed, labels still go up, and a private repository keeps its footer.
+    # directory, host, session and terminal ids. Nor does it get the labels that
+    # name the host, workspace and tab. What an earlier stamp left is removed,
+    # the other labels still go up, and a private repository keeps everything.
     def stamp_visibility(private, cfg_extra=None):
         github = StatefulGitHub()
         github.body = "Body\n\n<!-- whence {\"path\": \"/Users/x/work\"} -->\nold\n<!-- /whence -->\n"
+        github.issue_labels = {"2·m3", "3·old-space", "4·Old tab", "PARKED/linux"}
         cfg = dict(stamp_cfg, **(cfg_extra or {}))
         prov = {field: "" for field in w.FIELDS}
-        prov.update({"agent": "codex", "host": "m5", "stamped": "now"})
+        prov.update({"agent": "codex", "host": "m5", "workspace": "m5-redo",
+                     "tab": "Fix the reverb", "route": "subrouter", "terminal": "cmux",
+                     "stamped": "now"})
         with mock.patch.dict(w.os.environ, {"WHENCE_GH": app}, clear=True), \
              mock.patch.object(w, "GH", app), mock.patch.object(w, "sh", side_effect=github), \
              mock.patch.object(w, "repo_is_private", return_value=private):
@@ -833,20 +837,25 @@ def main() -> int:
         return github.body, names, github.issue_labels
 
     public_body, public_names, public_labels = stamp_visibility(False)
-    unknown_body, _, _ = stamp_visibility(None)
-    private_body, _, _ = stamp_visibility(True)
-    optin_body, _, _ = stamp_visibility(False, {"public_footer": True})
+    unknown_body, _, unknown_labels = stamp_visibility(None)
+    private_body, _, private_labels = stamp_visibility(True)
+    optin_body, _, optin_labels = stamp_visibility(False, {"public_footer": True})
+    few = {"1·codex", "5·subrouter", "6·cmux", "PARKED/linux"}
+    everything = few | {"2·m5", "3·m5-redo", "4·Fix the reverb"}
     if ("<!-- whence" in public_body or "/Users/x" in public_body
             or public_body != "Body\n"
-            or set(public_names) != public_labels or not public_names
+            or set(public_names) != few - {"PARKED/linux"}
+            or public_labels != few or unknown_labels != few
+            or private_labels != everything or optin_labels != everything
             or "<!-- whence" in unknown_body
             or "<!-- whence" not in private_body
             or "<!-- whence" not in optin_body):
         failed += 1
         print(f"FAIL  public repo footer: public={public_body!r} unknown={unknown_body!r} "
-              f"private={private_body!r} opt-in={optin_body!r} labels={public_labels!r}")
+              f"private={private_body!r} opt-in={optin_body!r} labels={public_labels!r} "
+              f"unknown={unknown_labels!r} private={private_labels!r}")
     else:
-        print("ok    public repo gets labels but no footer; an old footer is removed; private keeps it")
+        print("ok    public repo gets no footer and no host, workspace or tab label; old ones are removed")
 
     # A public PR body may carry ghapp's protected session stamp. With no
     # Whence footer requested and no old Whence block present, stamping labels
@@ -2892,16 +2901,21 @@ def main() -> int:
     out = __import__("io").StringIO()
     with mock.patch.object(w, "github_client_for_repo", return_value="gh"), \
          mock.patch.object(w, "github_call", return_value=listing), \
+         mock.patch.object(w, "repo_is_private", side_effect=[True, False]), \
          contextlib.redirect_stdout(out), contextlib.redirect_stderr(__import__("io").StringIO()):
-        rc = w.check_labels("o/r", 50)
-    rows = out.getvalue().splitlines()
+        rc = w.check_labels("o/r", 50, {})
+        rows = out.getvalue().splitlines()
+        w.check_labels("o/r", 50, {})
+    public_rows = out.getvalue().splitlines()[len(rows):]
     if (rc != 1 or len(rows) != 2 or not rows[0].startswith("#2\t")
             or "missing 3·; missing 4·" not in rows[0]
-            or not rows[1].startswith("#3\t") or "1· 2 times" not in rows[1]):
+            or not rows[1].startswith("#3\t") or "1· 2 times" not in rows[1]
+            or len(public_rows) != 3 or "missing" in "".join(public_rows)
+            or not public_rows[1].endswith("\t2· on a public repository (2·m5s)")):
         failed += 1
-        print(f"FAIL  check-labels: rc={rc} rows={rows!r}")
+        print(f"FAIL  check-labels: rc={rc} rows={rows!r} public={public_rows!r}")
     else:
-        print("ok    check-labels lists missing and repeated numbered labels")
+        print("ok    check-labels lists missing, repeated and, on a public repository, private labels")
 
     # The two process readers against real processes, not mocks.
     # macOS hides the environment of platform (SIP) binaries such as /bin/zsh or
@@ -3037,7 +3051,7 @@ def main() -> int:
              mock.patch.object(w, "github_call",
                                return_value=subprocess.CompletedProcess([], 0, listing, "")), \
              mock.patch("sys.stdout", out), mock.patch("sys.stderr", __import__("io").StringIO()):
-            un_rc = w.unstamped("o/r", 10)
+            un_rc = w.unstamped("o/r", 10, {})
     un_lines = out.getvalue().splitlines()
     if (un_rc != 1 or len(un_lines) != 2 or "ledger: pending sweep" not in un_lines[0]
             or "no capture on this host" not in un_lines[1]
