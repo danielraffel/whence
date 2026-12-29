@@ -12,6 +12,7 @@ Run: python3 test_whence.py
 import contextlib
 import datetime
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -836,12 +837,15 @@ def main() -> int:
         with mock.patch.dict(w.os.environ, {"WHENCE_GH": app}, clear=True), \
              mock.patch.object(w, "GH", app), mock.patch.object(w, "sh", side_effect=github), \
              mock.patch.object(w, "repo_is_private", return_value=private):
-            names = w.apply_stamp("24", prov, cfg, True, True,
-                                  repo="danielraffel/whence", source="test")
+            try:
+                names = w.apply_stamp("24", prov, cfg, True, True,
+                                      repo="danielraffel/whence", source="test")
+            except RuntimeError as error:
+                names = error
         return github.body, names, github.issue_labels
 
     public_body, public_names, public_labels = stamp_visibility(False)
-    unknown_body, _, unknown_labels = stamp_visibility(None)
+    unknown_body, unknown_names, unknown_labels = stamp_visibility(None)
     private_body, _, private_labels = stamp_visibility(True)
     optin_body, _, optin_labels = stamp_visibility(False, {"public_footer": True})
     few = {"1·codex", "5·subrouter", "6·cmux", "PARKED/linux"}
@@ -849,9 +853,8 @@ def main() -> int:
     if ("<!-- whence" in public_body or "/Users/x" in public_body
             or public_body != "Body\n"
             or set(public_names) != few - {"PARKED/linux"}
-            or public_labels != few or unknown_labels != few
+            or public_labels != few
             or private_labels != everything or optin_labels != everything
-            or "<!-- whence" in unknown_body
             or "<!-- whence" not in private_body
             or "<!-- whence" not in optin_body):
         failed += 1
@@ -860,6 +863,43 @@ def main() -> int:
               f"unknown={unknown_labels!r} private={private_labels!r}")
     else:
         print("ok    public repo gets no footer and no host, workspace or tab label; old ones are removed")
+
+    # When GitHub does not say whether the repository is private, nothing is
+    # written or removed, and the stamp fails so that the ledger tries it again.
+    if (not isinstance(unknown_names, RuntimeError)
+            or "/Users/x/work" not in unknown_body or "m5-redo" in unknown_body
+            or unknown_labels != {"2·m3", "3·old-space", "4·Old tab", "PARKED/linux"}):
+        failed += 1
+        print(f"FAIL  unreadable visibility: names={unknown_names!r} "
+              f"body={unknown_body!r} labels={unknown_labels!r}")
+    else:
+        print("ok    unreadable visibility changes nothing and leaves the stamp to a retry")
+
+    # Putting the labels back in order never recreates the ones a public
+    # repository must not have.
+    def reordered(private):
+        colors = w.DEFAULT_COLORS
+        listed = [{"number": 1, "labels": [
+            {"name": "1·codex", "color": colors["agent"]},
+            {"name": "2·m5", "color": colors["host"]},
+            {"name": "3·space", "color": colors["workspace"]},
+            {"name": "4·tab", "color": colors["tab"]}]}]
+        calls = []
+        def run(*args, **kwargs):
+            calls.append(args)
+            return subprocess.CompletedProcess(args, 0, json.dumps(listed), "")
+        with mock.patch.object(w, "sh", side_effect=run), \
+             mock.patch.object(w, "github_client_for_repo", return_value=app), \
+             mock.patch.object(w, "repo_is_private", return_value=private), \
+             contextlib.redirect_stdout(io.StringIO()):
+            w.reorder_labels({"colors": colors}, "o/r")
+        return {args[3] for args in calls if args[1:3] == ("label", "create")}
+
+    if reordered(False) != {"1·codex"} or reordered(True) != {"1·codex", "2·m5", "3·space", "4·tab"}:
+        failed += 1
+        print(f"FAIL  reorder: public={reordered(False)!r} private={reordered(True)!r}")
+    else:
+        print("ok    reordering a public repository leaves out host, workspace and tab labels")
 
     # A public PR body may carry ghapp's protected session stamp. With no
     # Whence footer requested and no old Whence block present, stamping labels
@@ -3054,6 +3094,7 @@ def main() -> int:
              mock.patch.object(w, "github_client_for_repo", return_value="fakegh"), \
              mock.patch.object(w, "github_call",
                                return_value=subprocess.CompletedProcess([], 0, listing, "")), \
+             mock.patch.object(w, "repo_is_private", return_value=True), \
              mock.patch("sys.stdout", out), mock.patch("sys.stderr", __import__("io").StringIO()):
             un_rc = w.unstamped("o/r", 10, {})
     un_lines = out.getvalue().splitlines()

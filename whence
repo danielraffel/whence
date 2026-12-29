@@ -2294,8 +2294,17 @@ def repo_is_private(client: str, repo: str) -> bool | None:
 
 
 def publishes_private_fields(client: str, repo: str, cfg: dict) -> bool:
-    """Whether a PR in `repo` may carry the footer and the PRIVATE_LABEL_FIELDS."""
-    return bool(cfg.get("public_footer")) or repo_is_private(client, repo) is True
+    """Whether a PR in `repo` may carry the footer and the PRIVATE_LABEL_FIELDS.
+
+    Raises when GitHub does not say whether the repository is private. Guessing
+    "private" could publish them, and guessing "public" would strip them from a
+    private repository's PR for good. The ledger retries a stamp that failed."""
+    if cfg.get("public_footer"):
+        return True
+    private = repo_is_private(client, repo)
+    if private is None:
+        raise RuntimeError(f"whence: cannot read whether {repo} is private; nothing changed")
+    return private
 
 
 def stamped_body(body: str, footer_text: str) -> str:
@@ -2351,9 +2360,9 @@ def apply_stamp(pr: str, p: dict, cfg: dict, post_labels: bool, post_footer: boo
         GH, target_repo, explicit=bool(os.environ.get("WHENCE_GH")))
     R = ["--repo", target_repo]
     # The footer publishes local paths, the host and session ids, and three of
-    # the labels name the host, workspace and tab. On a public repository (or
-    # one whose visibility cannot be read) they are left off, and what an
-    # earlier stamp wrote is removed below.
+    # the labels name the host, workspace and tab. On a public repository they
+    # are left off, and what an earlier stamp wrote is removed below. When the
+    # visibility cannot be read this raises, before any write.
     private = publishes_private_fields(client, target_repo, cfg)
     post_footer = post_footer and private
     labels = labels_for(p, cfg, private) if post_labels else []
@@ -3800,6 +3809,8 @@ def reorder_labels(cfg: dict, repo: str) -> int:
     color2role[cfg["colors"].get("client", "6f42c1")] = "client"
     order = {r: i for i, r in enumerate(LABEL_FIELDS)}
     order["client"] = len(LABEL_FIELDS)
+    client = github_client_for_repo(GH, repo, explicit=bool(os.environ.get("WHENCE_GH")))
+    private = publishes_private_fields(client, repo, cfg)
     res = sh(GH, "pr", "list", "--repo", repo, "--state", "open", "--limit", "100",
              "--json", "number,labels")
     try: prs = json.loads(res.stdout or "[]")
@@ -3811,6 +3822,8 @@ def reorder_labels(cfg: dict, repo: str) -> int:
             role = color2role.get(l.get("color", ""))
             if role is None:
                 continue                           # not whence-colored — leave it alone
+            if role in PRIVATE_LABEL_FIELDS and not private:
+                continue                           # never recreate these on a public repository
             buckets[l["name"]] = (role, l["color"])
             keep.append(l["name"])
         if keep:
