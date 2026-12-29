@@ -18,7 +18,7 @@ follow-up you have no idea which of your twelve open sessions to go ask.
   (Two tabs sharing a title get the cmux `surface:N` ref appended so you can still
   tell them apart.)
 
-  Every PR gets all five numbered identity labels (`1·` agent, `2·` host, `3·` workspace,
+  Every PR in a private repository gets all five numbered identity labels (`1·` agent, `2·` host, `3·` workspace,
   `4·` tab, `5·` route), always in that format. When the terminal client is known,
   Whence also adds an optional `6·` client label (`cmux`, `orca`, or `herdr`). A value
   whence cannot learn is
@@ -29,16 +29,18 @@ follow-up you have no idea which of your twelve open sessions to go ask.
   version bump, say) never pass through whence on a host, so they carry no
   labels. `whence --check-labels OWNER/REPO` lists open PRs whose labels are
   missing or inconsistent.
-### No footer on a public repository
+### What a public repository does not get
 
 The footer carries the working directory, the host, the session id and the
 terminal ids. whence reads the repository's visibility before every stamp and
 leaves the footer off a public repository, or one whose visibility it cannot
-read, removing any footer an earlier stamp left there. Labels still go up, and
-the full provenance stays in the local branch ledger
-(`~/.config/whence/branch-ledger.json`). A private repository keeps its
-footer. To publish it on public repositories too, set
-`"public_footer": true` in the config.
+read. The same goes for the `2·` host, `3·` workspace and `4·` tab labels: they
+name your machines and, because cmux titles a tab from its prompt, what the
+agent was asked to do. A stamp removes any of these that an earlier one left on
+the PR, if labels are numbered (`order_labels`) or the PR still has its footer.
+The `1·`, `5·` and `6·` labels still go up, and the full provenance stays in the
+local branch ledger (`~/.config/whence/branch-ledger.json`). To publish
+everything on public repositories too, set `"public_footer": true` in the config.
 
 ### Keeping names you can\'t publish off a public PR
 
