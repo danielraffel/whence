@@ -706,9 +706,13 @@ def main() -> int:
                     self.repo_labels.pop(old_name, None)
                     self.repo_labels[values["new_name"]] = values["color"]
                 elif method == "PATCH" and endpoint.endswith("/issues/24"):
-                    body_file = argv[argv.index("--input") + 1]
-                    payload = pathlib.Path(body_file).read_bytes().decode("utf-8")
-                    self.body = json.loads(payload)["body"]
+                    if "--input" in argv or "--raw-field" not in argv:
+                        return subprocess.CompletedProcess(
+                            args, 1, "", "guarded API requests require inline fields and a resolved endpoint")
+                    field = argv[argv.index("--raw-field") + 1]
+                    if not field.startswith("body="):
+                        return subprocess.CompletedProcess(args, 1, "", "expected a raw body field")
+                    self.body = field.removeprefix("body=")
                 else:
                     return subprocess.CompletedProcess(args, 1, "", f"unexpected API call: {argv!r}")
                 return subprocess.CompletedProcess(args, 0, "{}", "")
