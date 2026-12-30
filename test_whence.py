@@ -911,6 +911,24 @@ def main() -> int:
     else:
         print("ok    public body without footer is preserved byte-for-byte")
 
+    # ghapp protects a session-stamped PR body from PATCH.  Whence must keep
+    # that body byte-for-byte while still converging provenance labels.
+    protected_state = StatefulGitHub()
+    protected_state.body = "Body\n<!-- session: ghapp-owned -->"
+    with mock.patch.dict(w.os.environ, {"WHENCE_GH": app}, clear=True), \
+         mock.patch.object(w, "GH", app), mock.patch.object(w, "sh", side_effect=protected_state), \
+         mock.patch.object(w, "repo_is_private", return_value=True):
+        w.apply_stamp("24", stamp_prov, stamp_cfg, True, True,
+                      repo="danielraffel/whence", source="test")
+    body_patches = [m for m in protected_state.mutations
+                    if len(m) > 2 and m[1] == "--method" and m[2] == "PATCH"
+                    and m[3].endswith("/issues/24")]
+    if protected_state.body != "Body\n<!-- session: ghapp-owned -->" or body_patches:
+        failed += 1
+        print(f"FAIL  ghapp protected body was mutated: {protected_state.body!r} {body_patches!r}")
+    else:
+        print("ok    ghapp session-stamped body is preserved while labels converge")
+
     visibility = [subprocess.CompletedProcess([], 0, "false\n", ""),
                   subprocess.CompletedProcess([], 0, "true\n", ""),
                   subprocess.CompletedProcess([], 0, "maybe\n", "")]
