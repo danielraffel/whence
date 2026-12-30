@@ -2335,6 +2335,19 @@ def stamped_body(body: str, footer_text: str) -> str:
     return stripped + "\n\n" + footer_text
 
 
+# ghapp adds a session marker to PR bodies that it owns.  Its guarded PATCH
+# endpoint rejects a body mutation while that marker is present.  Keep the
+# marker recognition local to Whence so a protected body can still receive
+# provenance labels without teaching Shipyard about ghapp's private format.
+GHAPP_SESSION_MARKER_RE = re.compile(r"<!--\s*session:\s*[^>]*-->")
+
+
+def ghapp_protected_body(client: str, body: str) -> bool:
+    """Whether ``client`` will reject a body PATCH for this PR body."""
+    return (pathlib.Path(client).name == "ghapp"
+            and bool(GHAPP_SESSION_MARKER_RE.search(body or "")))
+
+
 def apply_stamp(pr: str, p: dict, cfg: dict, post_labels: bool, post_footer: bool,
                 repo: str = "", source: str = "manual") -> list:
     """Write the labels + footer for provenance `p` onto PR #pr. Idempotent:
@@ -2421,10 +2434,18 @@ def apply_stamp(pr: str, p: dict, cfg: dict, post_labels: bool, post_footer: boo
     # between this read and the write below is still overwritten.
     current = github_call(
         client, "pr", "view", pr, *R, "--json", "body", "-q", ".body").stdout
-    newbody = stamped_body(current, ft if post_footer else "")
+    # ghapp's session-stamped bodies are protected by its guarded API.  A
+    # footer mutation would fail after the label work has already succeeded,
+    # leaving the ledger retryable forever.  Preserve the author/ghapp body
+    # and continue with labels, which are the independent provenance signal.
+    body_protected = ghapp_protected_body(client, current)
+    newbody = current if body_protected else stamped_body(current, ft if post_footer else "")
     if newbody != current:
         update_issue_body(client, target_repo, pr, newbody)
-    after = {"labels": names, "prov": prior_prov(ft)}
+    # Do not report a footer that was intentionally suppressed for a protected
+    # ghapp body as though it had been published.
+    after = {"labels": names,
+             "prov": prior_prov(current) if body_protected else prior_prov(ft)}
     if before != after:                       # only log a real change, not a no-op re-stamp
         _audit(cfg, {"ts": datetime.datetime.now(datetime.timezone.utc)
                             .strftime("%Y-%m-%d %H:%M:%S UTC"),
